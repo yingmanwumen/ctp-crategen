@@ -521,6 +521,7 @@ fn c_string(value: &str) -> Result<Vec<c_char>, Error> {
         );
         rust += r#"
 /// Decode a CTP character buffer. Human-readable Chinese fields use GBK-compatible bytes.
+#[inline]
 pub fn decode_ctp_text(value: &[c_char]) -> std::borrow::Cow<'_, str> {
     let length = value
         .iter()
@@ -536,7 +537,13 @@ pub fn decode_ctp_text(value: &[c_char]) -> std::borrow::Cow<'_, str> {
 /// Decode strict UTF-8 first and GBK second. Malformed callback data uses
 /// replacement characters as the final fallback because SPI callbacks cannot
 /// return a decoding error.
+#[inline]
 pub fn decode_ctp_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    if bytes.is_ascii() {
+        // SAFETY: Every ASCII byte sequence is valid UTF-8.
+        return std::borrow::Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(bytes) });
+    }
+
     use encoding_rs::{GBK, UTF_8};
 
     if let Some(text) = UTF_8.decode_without_bom_handling_and_without_replacement(bytes) {
