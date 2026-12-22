@@ -46,7 +46,8 @@ impl Class {
                 r#"
     unsafe extern "C" fn {method_name}({raw_params}) {{
         let _callback_guard = CallbackGuard::enter();
-        // The API owns this stable allocation until Release has joined the SDK threads.
+        // Owned by the API until Release() returns; soundness relies on the SDK stopping
+        // callbacks for this instance before returning (see Send impl on the API owner).
         let context = unsafe {{ &*userdata.cast::<{context}>() }};
         context.handler.{method_name}({args});
     }}
@@ -101,7 +102,11 @@ impl {owner} {{
 
 impl Drop for {owner} {{
     fn drop(&mut self) {{
-        // The enclosing API calls Release first; no SDK callback can still use this object.
+        // The enclosing API calls Release() first. Standard CTP joins SDK threads there;
+        // third-party SDKs (e.g., Rohon TraderApi) may use detached global workers and
+        // only serialize steady-state callbacks (with known upstream reconnect-spawn
+        // teardown caveats). Soundness relies on Release() stopping callbacks for this
+        // instance before returning.
         unsafe {{
             sys::destroy_{kind}_spi(self.handle.as_ptr());
             drop(Box::from_raw(self.context.as_ptr()));

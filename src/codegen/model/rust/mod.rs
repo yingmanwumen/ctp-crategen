@@ -239,14 +239,19 @@ impl {builder_name} {{
 /// Release from an SDK callback is deferred until that callback can return.
 pub struct {api_name} {{
     handle: Option<NonNull<c_void>>,
-    // Dropped only after release_inner() has stopped the SDK callback threads.
+    // Dropped only after release_inner() has called Release() to tear down this instance.
     spi: Option<{spi_owner}>,
 }}
 
 // SAFETY: CTP permits API calls from application threads without creator-thread
 // affinity. Moving this owner does not move the C++ instance or SPI allocation.
-// The handler is Send + Sync; Release joins SDK threads before destroying it.
-// Callback-thread destruction is handed to another thread to avoid self-join.
+// The handler is Send + Sync. Standard CTP joins its SDK threads in Release(),
+// while third-party CTP-compatible SDKs (e.g., Rohon TraderApi) may use
+// detached global worker threads and only serialize steady-state callbacks
+// (with known upstream reconnect-spawn teardown caveats). Soundness of dropping
+// the SPI after Release() relies on the underlying SDK stopping callbacks for
+// this instance before Release() returns. Callback-thread destruction is handed
+// to another thread to avoid self-join or locking against the active callback.
 unsafe impl Send for {api_name} {{}}
 
 // SAFETY: CTP supports concurrent API requests on the same instance. Shared
@@ -272,7 +277,7 @@ impl {api_name} {{
     fn release_inner(&mut self) {{
         if self.handle.is_some() && IN_SDK_CALLBACK.get() {{
             // Transfer both allocations: the callback must retain its context until
-            // Release on the cleanup thread has joined the SDK callback thread.
+            // Release() on the cleanup thread tears down this instance.
             let api = std::mem::ManuallyDrop::new(Self {{
                 handle: self.handle.take(),
                 spi: self.spi.take(),
@@ -285,7 +290,10 @@ impl {api_name} {{
             return;
         }}
         if let Some(handle) = self.handle.take() {{
-            // Keep the SPI and its userdata alive throughout Release, which joins SDK threads.
+            // Keep the SPI and its userdata alive throughout Release(). Standard CTP joins
+            // SDK threads here; third-party SDKs (e.g., Rohon TraderApi) may use detached
+            // global workers and rely on Release() stopping callbacks for this instance
+            // (with known upstream reconnect-spawn teardown caveats).
             unsafe {{
                 sys::{release_name}(handle.as_ptr());
             }}
