@@ -429,13 +429,14 @@ extern "C" {
         let Some(errors) = errors.filter(|errors| !errors.is_empty()) else {
             return rust;
         };
-        let (mut variants, mut from_codes, mut messages) =
-            (String::new(), String::new(), String::new());
+        let (mut variants, mut from_codes, mut error_ids, mut messages) =
+            (String::new(), String::new(), String::new(), String::new());
         for error in errors {
-            let (variant, from_code, message) = error.rust_codegen();
-            variants += &variant;
-            from_codes += &from_code;
-            messages += &message;
+            let frag = error.rust_codegen();
+            variants += &frag.variant;
+            from_codes += &frag.from_code;
+            error_ids += &frag.error_id;
+            messages += &frag.message;
         }
         rust += &format!(
             r#"
@@ -455,6 +456,13 @@ impl From<i32> for BusinessErrorCode {{
 }}
 
 impl BusinessErrorCode {{
+    /// Returns the numeric CTP ErrorID.
+    pub const fn error_id(self) -> i32 {{
+        match self {{
+{error_ids}            Self::Unknown(code) => code,
+        }}
+    }}
+
     /// Returns the SDK's generic message, not the response's potentially more specific ErrorMsg.
     pub const fn message(self) -> &'static str {{
         match self {{
